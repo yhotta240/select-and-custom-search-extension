@@ -1,11 +1,10 @@
 import Sortable from "sortablejs";
 import "../../content/content.css";
 import { createSearchOverlay, SEARCH_OVERLAY_ID } from "../../content/search-ui";
-import { DEFAULT_SITES } from "../../settings";
+import { DEFAULT_SITES, type SearchMode, type Site } from "../../settings";
 import { escapeHtml } from "../../utils/html";
 import { logError } from "../../utils/logger";
 import { getSettings, getStorage, setStorage } from "../../utils/storage";
-import type { Site } from "../types";
 
 function qs<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -36,6 +35,23 @@ const SORTABLE_ICON = `<i class="bi bi-list" style="font-size:16px"></i>`;
 const VISIBLE_ICON = `<i class="bi bi-eye-fill" style="font-size:16px"></i>`;
 const HIDDEN_ICON = `<i class="bi bi-eye-slash-fill" style="font-size:16px"></i>`;
 const DELETE_ICON = `<i class="bi bi-trash3" style="font-size:16px"></i>`;
+const DEFAULT_MODE_LABEL = "全体設定に従う";
+const MODE_ABBREVIATIONS: Record<SearchMode | "", string> = {
+  "": "既定",
+  "new-tab": "新規",
+  "current-tab": "現在",
+  "new-window": "別窓",
+  "split-view": "分割",
+  incognito: "秘密",
+  "background-send": "送信",
+};
+
+function setSiteModeOptions(select: HTMLSelectElement): void {
+  const options = Array.from(qs<HTMLSelectElement>("search-mode")?.options ?? [], (option) =>
+    option.cloneNode(true),
+  );
+  select.replaceChildren(new Option(DEFAULT_MODE_LABEL, ""), ...options);
+}
 
 async function listSites(): Promise<void> {
   const data = await getStorage<{ sites?: Site[] }>("sites");
@@ -45,6 +61,7 @@ async function listSites(): Promise<void> {
   const siteQueryListBody = qs<HTMLTableSectionElement>("site-query-list-body");
   if (!siteQueryListBody) return;
   siteQueryListBody.innerHTML = "";
+  const modeOptions = Array.from(qs<HTMLSelectElement>("search-mode")?.options ?? []);
 
   sites.forEach((site, index) => {
     const iconUrl = getFaviconUrl(site.url);
@@ -62,9 +79,18 @@ async function listSites(): Promise<void> {
       <td class="text-nowrap">${site.url}</td>
       <td class="text-nowrap">${site.searchQuery ?? ""}</td>
       <td class="text-nowrap">${escapeHtml(urlSuffix)}</td>
+      <td class="text-center text-nowrap"></td>
       <td class="text-nowrap d-none">${site.inputForm ?? ""}</td>
       <td class="text-nowrap d-none">${site.inputButton ?? ""}</td>
     `;
+    const mode = site.searchMode ?? "";
+    const modeLabel = document.createElement("span");
+    modeLabel.textContent = MODE_ABBREVIATIONS[mode];
+    modeLabel.title =
+      modeOptions.find((option) => option.value === mode)?.text ?? DEFAULT_MODE_LABEL;
+    row.cells[7].dataset.searchMode = mode;
+    row.cells[7].append(modeLabel);
+
     if (!isVisible) {
       row.querySelectorAll("td").forEach((td) => {
         td.classList.add("bg-secondary");
@@ -115,6 +141,16 @@ function toggleEditMode(isEditing: boolean, shouldSave: boolean): void {
 
   if (isEditing) {
     rows.forEach((row) => {
+      const modeCell = row.cells[7];
+      const modeSelect = document.createElement("select");
+      modeSelect.className = "form-select form-select-sm";
+      modeSelect.ariaLabel = `${row.cells[3]?.textContent} の検索モード`;
+      setSiteModeOptions(modeSelect);
+      modeSelect.value = modeCell.dataset.searchMode ?? "";
+      const modeLabel = modeCell.querySelector("span");
+      if (modeLabel) modeLabel.hidden = true;
+      modeCell.append(modeSelect);
+
       for (let i = 3; i <= 6; i++) {
         const cell = row.cells[i];
         if (!cell) continue;
@@ -132,17 +168,24 @@ function toggleEditMode(isEditing: boolean, shouldSave: boolean): void {
           const urlInput = row.cells[4]?.querySelector<HTMLInputElement>("input");
           const queryInput = row.cells[5]?.querySelector<HTMLInputElement>("input");
           const urlSuffixInput = row.cells[6]?.querySelector<HTMLInputElement>("input");
+          const mode = row.cells[7]?.querySelector("select")?.value as SearchMode | "" | undefined;
           if (nameInput && urlInput && queryInput) {
             sites[index].name = nameInput.value;
             sites[index].url = urlInput.value;
             sites[index].searchQuery = queryInput.value;
             if (urlSuffixInput) sites[index].urlSuffix = urlSuffixInput.value;
+            if (mode) sites[index].searchMode = mode;
+            else if (mode === "") delete sites[index].searchMode;
           }
         });
         setStorage({ sites }).then(() => customSearchPreview());
       });
     } else {
       rows.forEach((row) => {
+        const modeCell = row.cells[7];
+        modeCell?.querySelector("select")?.remove();
+        const modeLabel = modeCell?.querySelector("span");
+        if (modeLabel) modeLabel.hidden = false;
         for (let i = 3; i <= 6; i++) {
           const cell = row.cells[i];
           if (!cell) continue;
@@ -385,6 +428,8 @@ export async function setupSettingsTab(): Promise<void> {
 
 function setupUrlRegistrationForm(): void {
   const searchUrl = qs<HTMLInputElement>("searchUrl");
+  const modeSelect = qs<HTMLSelectElement>("register-search-mode");
+  if (modeSelect) setSiteModeOptions(modeSelect);
 
   const useCurrentUrlButton = qs<HTMLButtonElement>("use-current-url");
   useCurrentUrlButton?.addEventListener("click", async () => {
@@ -416,6 +461,7 @@ function setupUrlRegistrationForm(): void {
 
     if (
       !searchUrl ||
+      !modeSelect ||
       !resultSection ||
       !registerButton ||
       !searchType ||
@@ -431,6 +477,7 @@ function setupUrlRegistrationForm(): void {
 
     overwriteSection.classList.add("d-none");
     overwriteCheckbox.checked = false;
+    modeSelect.value = "";
     keepQueryParams.checked = false;
     paramSelect.innerHTML = "";
     templateSection.classList.add("d-none");
@@ -445,7 +492,15 @@ function setupUrlRegistrationForm(): void {
     const d = await getStorage<{ sites?: Site[] }>("sites");
     const sites = d.sites ?? DEFAULT_SITES;
     const name = url.hostname;
-    const siteIndex = sites.findIndex((site) => site.name === name);
+    const siteIndex = sites.map((site) => site.name).lastIndexOf(name);
+    let modeEdited = false;
+    modeSelect.onchange = () => {
+      modeEdited = true;
+    };
+    overwriteCheckbox.onchange = () => {
+      if (!modeEdited)
+        modeSelect.value = overwriteCheckbox.checked ? (sites[siteIndex]?.searchMode ?? "") : "";
+    };
     if (siteIndex !== -1) {
       const overwriteConfirmLabel = qs<HTMLElement>("overwrite-confirm-label");
       if (overwriteConfirmLabel) {
@@ -502,6 +557,7 @@ function setupUrlRegistrationForm(): void {
 
     newRegisterButton.addEventListener("click", async () => {
       const searchTypeText = searchType.textContent ?? "";
+      const searchMode = modeSelect.value as SearchMode | "";
       let searchQuery: string;
       let urlSuffix = "";
 
@@ -538,16 +594,11 @@ function setupUrlRegistrationForm(): void {
       const d2 = await getStorage<{ sites?: Site[] }>("sites");
       const currentSites = d2.sites ?? DEFAULT_SITES;
 
-      let lastSiteIndex = -1;
-      for (let i = currentSites.length - 1; i >= 0; i--) {
-        if (currentSites[i].name === name) {
-          lastSiteIndex = i;
-          break;
-        }
-      }
+      const lastSiteIndex = currentSites.map((site) => site.name).lastIndexOf(name);
 
       const site: Site = { name, url: url.origin, searchQuery };
       if (urlSuffix) site.urlSuffix = urlSuffix;
+      if (searchMode) site.searchMode = searchMode;
       if (lastSiteIndex !== -1 && overwriteCheckbox.checked) {
         currentSites[lastSiteIndex] = site;
       } else {

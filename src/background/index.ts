@@ -123,12 +123,13 @@ async function sendBackgroundSearch(url: string, selectedText: string): Promise<
     const registered = sites.some(
       (site) =>
         site.isVisible !== false &&
+        (site.searchMode ?? searchMode) === "background-send" &&
         site.searchQuery &&
         !`${site.url}${site.searchQuery}`.includes("#") &&
         getSearchUrl(site, selectedText) === url &&
         new URL(site.url).origin === target.origin,
     );
-    if (searchMode !== "background-send" || !registered) return "送信先の設定を確認してください";
+    if (!registered) return "送信先の設定を確認してください";
 
     const response = await fetch(target, {
       cache: "no-store",

@@ -1,10 +1,4 @@
-import {
-  getSearchUrl,
-  type SearchMode,
-  type SelectPosition,
-  type Site,
-  type Theme,
-} from "../settings";
+import { getSearchUrl, type SelectPosition, type Site, type Theme } from "../settings";
 import { getSettings, setEnabled } from "../utils/storage";
 import styles from "./content.css?raw";
 
@@ -51,7 +45,6 @@ export async function createSearchOverlay(
   const textDistance = Number(data.textDistance);
   const newTheme: Theme = data.theme;
   const iconNum = Number(data.iconNum);
-  const searchMode: SearchMode = data.searchMode;
   const isExpanded = Boolean(data.isExpanded);
   const _isIconWrap = Boolean(data.isIconWrap);
 
@@ -81,7 +74,10 @@ export async function createSearchOverlay(
   selBoxGroup.ariaLabel = "検索サイトの選択";
   selBoxGroup.id = "search-box";
 
-  const backgroundSend = searchMode === "background-send";
+  const hasBackgroundSend = sites?.some(
+    (site) =>
+      site.isVisible !== false && (site.searchMode ?? data.searchMode) === "background-send",
+  );
   const sendStatus = document.createElement("small");
   sendStatus.role = "status";
   sendStatus.style.cssText = `padding: 0 6px; color: ${fgColor};`;
@@ -89,6 +85,8 @@ export async function createSearchOverlay(
   sites?.forEach((site) => {
     if (site.isVisible === false) return;
 
+    const searchMode = site.searchMode ?? data.searchMode;
+    const backgroundSend = searchMode === "background-send";
     const selBox = document.createElement(backgroundSend ? "button" : "a");
     const iconUrl = getFaviconUrl(site.url);
     if (selBox instanceof HTMLAnchorElement) {
@@ -185,7 +183,7 @@ export async function createSearchOverlay(
   // offBtn はアイコングリッドの最後に入れる
   selBoxGroup.append(offBtn);
   shadow.appendChild(selBoxGroup);
-  if (backgroundSend) shadow.appendChild(sendStatus);
+  if (hasBackgroundSend) shadow.appendChild(sendStatus);
   shadow.appendChild(expandBtn);
   document.body.appendChild(host);
 

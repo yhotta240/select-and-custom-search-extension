@@ -12,6 +12,7 @@ export interface Site {
   url: string;
   searchQuery?: string;
   urlSuffix?: string;
+  searchMode?: SearchMode;
   isVisible?: boolean;
   inputForm?: string;
   inputButton?: string;

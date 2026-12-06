@@ -238,6 +238,10 @@
               <input id="keep-query-params" class="form-check-input" type="checkbox">
               <label class="form-check-label" for="keep-query-params">ほかのクエリパラメータも保持する</label>
             </div>
+            <div class="mt-2">
+              <label for="register-search-mode" class="form-label">検索モード</label>
+              <select id="register-search-mode" class="form-select form-select-sm"></select>
+            </div>
             <div class="d-flex justify-content-end">
               <button id="registerButton" type="button" class="btn btn-success mt-3">登録</button>
             </div>
@@ -307,12 +311,14 @@
               <th scope="col" class="text-nowrap">URL</th>
               <th scope="col" class="text-nowrap">検索パラメータ</th>
               <th scope="col" class="text-nowrap">URL末尾</th>
+              <th scope="col" class="text-nowrap">モード</th>
               <th scope="col" class="d-none">inputForm</th>
               <th scope="col" class="d-none">inputButton</th>
             </tr>
           </thead>
           <tbody id="site-query-list-body">
             <tr>
+              <td></td>
               <td></td>
               <td></td>
               <td></td>
