@@ -12,6 +12,7 @@
     "activeTab",
     "contextMenus"
   ],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
   "action": {
     "default_popup": "popup.html"
   },

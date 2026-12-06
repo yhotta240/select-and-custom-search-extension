@@ -1,4 +1,10 @@
-import type { SearchMode, SelectPosition, Site, Theme } from "../settings";
+import {
+  getSearchUrl,
+  type SearchMode,
+  type SelectPosition,
+  type Site,
+  type Theme,
+} from "../settings";
 import { getSettings, setEnabled } from "../utils/storage";
 import styles from "./content.css?raw";
 
@@ -75,27 +81,51 @@ export async function createSearchOverlay(
   selBoxGroup.ariaLabel = "検索サイトの選択";
   selBoxGroup.id = "search-box";
 
+  const backgroundSend = searchMode === "background-send";
+  const sendStatus = document.createElement("small");
+  sendStatus.role = "status";
+  sendStatus.style.cssText = `padding: 0 6px; color: ${fgColor};`;
+
   sites?.forEach((site) => {
     if (site.isVisible === false) return;
 
-    const selBox = document.createElement("a");
+    const selBox = document.createElement(backgroundSend ? "button" : "a");
     const iconUrl = getFaviconUrl(site.url);
-    selBox.href = site.url;
+    if (selBox instanceof HTMLAnchorElement) {
+      selBox.href = site.url;
+      selBox.target = "_blank";
+    } else {
+      selBox.type = "button";
+      selBox.disabled = location.protocol === "chrome-extension:";
+    }
     selBox.id = site.name;
     selBox.title = site.name;
-    selBox.target = "_blank";
     selBox.className = `btn1 btn-icon1 m-auto1`;
     selBox.innerHTML = `<img src="${iconUrl}" alt="icon" style="width:20px; height:20px;">`;
     selBoxGroup.append(selBox);
 
-    selBox.addEventListener("click", (event) => {
+    selBox.addEventListener("click", async (event) => {
       event.preventDefault();
-      const siteSearchQuery: string | undefined = site.searchQuery;
-      const siteUrlSuffix: string | undefined = site.urlSuffix;
-      chrome.storage.local.set({ isSearchLoad: !siteSearchQuery }, () => {
-        const searchUrl = siteSearchQuery
-          ? `${site.url}${siteSearchQuery}${encodeURIComponent(selectedText)}${siteUrlSuffix || ""}`
-          : site.url || "";
+      const searchUrl = getSearchUrl(site, selectedText);
+      if (backgroundSend) {
+        if (!event.isTrusted) return;
+        if (!site.searchQuery || `${site.url}${site.searchQuery}`.includes("#")) {
+          sendStatus.textContent = "この検索先はバックグラウンド送信に対応していません";
+          return;
+        }
+        sendStatus.textContent = "送信中…";
+        try {
+          sendStatus.textContent = await chrome.runtime.sendMessage({
+            action: "backgroundSend",
+            url: searchUrl,
+            selectedText,
+          });
+        } catch {
+          sendStatus.textContent = "送信できませんでした";
+        }
+        return;
+      }
+      chrome.storage.local.set({ isSearchLoad: !site.searchQuery }, () => {
         switch (searchMode) {
           case "new-tab":
             window.open(searchUrl, "_blank");
@@ -155,6 +185,7 @@ export async function createSearchOverlay(
   // offBtn はアイコングリッドの最後に入れる
   selBoxGroup.append(offBtn);
   shadow.appendChild(selBoxGroup);
+  if (backgroundSend) shadow.appendChild(sendStatus);
   shadow.appendChild(expandBtn);
   document.body.appendChild(host);
 

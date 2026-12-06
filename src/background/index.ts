@@ -1,5 +1,6 @@
+import { getSearchUrl } from "../settings";
 import { logError, logInfo, logWarn } from "../utils/logger";
-import { isEnabled as getEnabled } from "../utils/storage";
+import { isEnabled as getEnabled, getSettings } from "../utils/storage";
 
 const context = "all";
 const title = "選択＆カスタム検索: ";
@@ -46,13 +47,11 @@ function isActionMessage(m: unknown): m is { action: string; url?: string } {
   return typeof m === "object" && m !== null && "action" in m;
 }
 
-chrome.runtime.onMessage.addListener(async (message: unknown) => {
-  if (isKeyEnabledMessage(message) && Boolean(message.keyEnabled) !== undefined) {
-    const isEnabled = !(await getEnabled());
-    chrome.storage.local.set({ isEnabled });
-    updateContextMenu();
-  }
-});
+async function toggleEnabled(): Promise<void> {
+  const isEnabled = !(await getEnabled());
+  chrome.storage.local.set({ isEnabled });
+  updateContextMenu();
+}
 
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => {
   if (changeInfo.status === "complete") {
@@ -73,7 +72,10 @@ async function updateContextMenu(): Promise<void> {
   });
 }
 
-chrome.runtime.onMessage.addListener(async (message: unknown, sender) => {
+async function openSearchResult(
+  message: unknown,
+  sender: chrome.runtime.MessageSender,
+): Promise<void> {
   if (isActionMessage(message)) {
     if (message.action === "createSplitView" && typeof message.url === "string") {
       const properties = { url: message.url, windowId: sender.tab?.windowId, active: true };
@@ -102,5 +104,60 @@ chrome.runtime.onMessage.addListener(async (message: unknown, sender) => {
     } else if (message.action === "createIncognitoWindow") {
       chrome.windows.create({ url: message.url, incognito: true });
     }
+  }
+}
+
+async function sendBackgroundSearch(url: string, selectedText: string): Promise<string> {
+  try {
+    const target = new URL(url);
+    if (target.protocol !== "http:" && target.protocol !== "https:")
+      return "送信先の設定を確認してください";
+
+    // アイコンをクリックした操作が有効なうちに権限を求める。
+    const granted = await chrome.permissions.request({
+      origins: [`${target.protocol}//${target.hostname}/*`],
+    });
+    if (!granted) return "送信先へのアクセスが許可されませんでした";
+
+    const { sites, searchMode } = await getSettings();
+    const registered = sites.some(
+      (site) =>
+        site.isVisible !== false &&
+        site.searchQuery &&
+        !`${site.url}${site.searchQuery}`.includes("#") &&
+        getSearchUrl(site, selectedText) === url &&
+        new URL(site.url).origin === target.origin,
+    );
+    if (searchMode !== "background-send" || !registered) return "送信先の設定を確認してください";
+
+    const response = await fetch(target, {
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "manual",
+    });
+    await response.body?.cancel();
+    if (response.type === "opaqueredirect") return "送信しました（リダイレクト応答）";
+    return response.ok ? "送信しました" : `送信に失敗しました（HTTP ${response.status}）`;
+  } catch {
+    return "送信できませんでした";
+  }
+}
+
+chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
+  if (isActionMessage(message) && message.action === "backgroundSend") {
+    if (
+      typeof message.url === "string" &&
+      "selectedText" in message &&
+      typeof message.selectedText === "string"
+    ) {
+      void sendBackgroundSearch(message.url, message.selectedText).then(sendResponse);
+      return true;
+    }
+    return;
+  }
+  if (isKeyEnabledMessage(message) && Boolean(message.keyEnabled) !== undefined) {
+    void toggleEnabled();
+  } else {
+    void openSearchResult(message, sender);
   }
 });

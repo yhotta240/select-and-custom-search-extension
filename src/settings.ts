@@ -1,6 +1,12 @@
 export type Theme = "light" | "dark";
 export type SelectPosition = "default" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
-export type SearchMode = "new-tab" | "current-tab" | "new-window" | "split-view" | "incognito";
+export type SearchMode =
+  | "new-tab"
+  | "current-tab"
+  | "new-window"
+  | "split-view"
+  | "incognito"
+  | "background-send";
 export interface Site {
   name: string;
   url: string;
@@ -9,6 +15,12 @@ export interface Site {
   isVisible?: boolean;
   inputForm?: string;
   inputButton?: string;
+}
+
+export function getSearchUrl(site: Site, selectedText: string): string {
+  return site.searchQuery
+    ? `${site.url}${site.searchQuery}${encodeURIComponent(selectedText)}${site.urlSuffix || ""}`
+    : site.url || "";
 }
 
 export type Settings = {
