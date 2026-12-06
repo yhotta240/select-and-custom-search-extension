@@ -2,6 +2,7 @@ import Sortable from "sortablejs";
 import "../../content/content.css";
 import { createSearchOverlay, SEARCH_OVERLAY_ID } from "../../content/search-ui";
 import { DEFAULT_SITES } from "../../settings";
+import { escapeHtml } from "../../utils/html";
 import { logError } from "../../utils/logger";
 import { getSettings, getStorage, setStorage } from "../../utils/storage";
 import type { Site } from "../types";
@@ -60,7 +61,7 @@ async function listSites(): Promise<void> {
       <td class="text-nowrap">${site.name}</td>
       <td class="text-nowrap">${site.url}</td>
       <td class="text-nowrap">${site.searchQuery ?? ""}</td>
-      <td class="text-nowrap">${urlSuffix}</td>
+      <td class="text-nowrap">${escapeHtml(urlSuffix)}</td>
       <td class="text-nowrap d-none">${site.inputForm ?? ""}</td>
       <td class="text-nowrap d-none">${site.inputButton ?? ""}</td>
     `;
@@ -118,7 +119,7 @@ function toggleEditMode(isEditing: boolean, shouldSave: boolean): void {
         const cell = row.cells[i];
         if (!cell) continue;
         const originalText = cell.textContent ?? "";
-        cell.innerHTML = `<input type="text" class="form-control form-control-sm" value="${originalText}">`;
+        cell.innerHTML = `<input type="text" class="form-control form-control-sm" value="${escapeHtml(originalText)}">`;
       }
     });
   } else {
@@ -146,7 +147,7 @@ function toggleEditMode(isEditing: boolean, shouldSave: boolean): void {
           const cell = row.cells[i];
           if (!cell) continue;
           const input = cell.querySelector<HTMLInputElement>("input");
-          if (input) cell.innerHTML = input.value;
+          if (input) cell.textContent = input.value;
         }
       });
     }
@@ -398,20 +399,6 @@ function setupUrlRegistrationForm(): void {
     }
   });
 
-  function handleSearchUrlInput(e: Event): void {
-    const text = (e.target as HTMLInputElement).value;
-    if (searchUrl) {
-      searchUrl.type = "text";
-      searchUrl.value = decodeURIComponent(text);
-      setTimeout(() => {
-        if (searchUrl) searchUrl.type = "url";
-      }, 0);
-    }
-  }
-
-  searchUrl?.addEventListener("change", handleSearchUrlInput);
-  searchUrl?.addEventListener("input", handleSearchUrlInput);
-
   const urlForm = qs<HTMLFormElement>("urlForm");
   urlForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -421,6 +408,7 @@ function setupUrlRegistrationForm(): void {
     const searchType = qs<HTMLElement>("searchType");
     const paramSection = qs<HTMLElement>("paramSection");
     const paramSelect = qs<HTMLSelectElement>("paramSelect");
+    const keepQueryParams = qs<HTMLInputElement>("keep-query-params");
     const templateSection = qs<HTMLElement>("templateSection");
     const selectLabel = qs<HTMLElement>("select-label");
     const overwriteSection = qs<HTMLElement>("overwrite-confirm-section");
@@ -433,6 +421,7 @@ function setupUrlRegistrationForm(): void {
       !searchType ||
       !paramSection ||
       !paramSelect ||
+      !keepQueryParams ||
       !templateSection ||
       !selectLabel ||
       !overwriteSection ||
@@ -442,6 +431,7 @@ function setupUrlRegistrationForm(): void {
 
     overwriteSection.classList.add("d-none");
     overwriteCheckbox.checked = false;
+    keepQueryParams.checked = false;
     paramSelect.innerHTML = "";
     templateSection.classList.add("d-none");
 
@@ -464,13 +454,14 @@ function setupUrlRegistrationForm(): void {
       overwriteSection.classList.remove("d-none");
     }
 
-    const params = url.searchParams;
-    if (params.toString()) {
+    const queryParts = url.search.slice(1).split("&").filter(Boolean);
+    keepQueryParams.parentElement?.classList.toggle("d-none", queryParts.length < 2);
+    if (queryParts.length > 0) {
       searchType.textContent = "クエリパラメータ検索";
-      for (const [key, value] of params) {
+      selectLabel.textContent = "検索に使用するパラメータを選択してください:";
+      for (const [key, value] of url.searchParams) {
         const option = document.createElement("option");
-        option.value = key;
-        option.textContent = `${key}=${decodeURIComponent(value)}`;
+        option.textContent = `${key}=${value}`;
         paramSelect.appendChild(option);
       }
       paramSection.classList.remove("d-none");
@@ -495,7 +486,7 @@ function setupUrlRegistrationForm(): void {
         pathParts.forEach((part) => {
           const decoded = decodeURIComponent(part);
           const option = document.createElement("option");
-          option.value = decoded;
+          option.value = part;
           option.textContent = decoded;
           paramSelect.appendChild(option);
         });
@@ -512,11 +503,18 @@ function setupUrlRegistrationForm(): void {
     newRegisterButton.addEventListener("click", async () => {
       const searchTypeText = searchType.textContent ?? "";
       let searchQuery: string;
+      let urlSuffix = "";
 
       if (searchTypeText === "クエリパラメータ検索") {
-        const selectedParam = paramSelect.value;
-        const template = `${url.origin}${url.pathname}?${selectedParam}={query}`;
+        const selectedIndex = paramSelect.selectedIndex;
+        if (selectedIndex < 0) return;
+        const selectedParam = queryParts[selectedIndex].split("=", 1)[0];
+        if (keepQueryParams.checked) {
+          const otherParams = queryParts.filter((_, index) => index !== selectedIndex);
+          if (otherParams.length > 0) urlSuffix = `&${otherParams.join("&")}`;
+        }
         searchQuery = `${url.pathname}?${selectedParam}=`;
+        const template = `${url.origin}${searchQuery}{query}${urlSuffix}`;
         const searchTemplate = qs<HTMLElement>("searchTemplate");
         if (searchTemplate) searchTemplate.textContent = template;
       } else if (searchTypeText === "フラグメント型検索") {
@@ -527,7 +525,7 @@ function setupUrlRegistrationForm(): void {
         const searchTemplate = qs<HTMLElement>("searchTemplate");
         if (searchTemplate) searchTemplate.textContent = template;
       } else {
-        const selectedKeyword = encodeURIComponent(paramSelect.value);
+        const selectedKeyword = paramSelect.value;
         const basePath = url.pathname.split(selectedKeyword)[0];
         const template = `${url.origin}${basePath}{keyword}`;
         searchQuery = basePath;
@@ -548,15 +546,12 @@ function setupUrlRegistrationForm(): void {
         }
       }
 
-      if (lastSiteIndex !== -1) {
-        const shouldOverwrite = overwriteCheckbox.checked;
-        if (shouldOverwrite) {
-          currentSites[lastSiteIndex] = { name, url: url.origin, searchQuery };
-        } else {
-          currentSites.push({ name, url: url.origin, searchQuery });
-        }
+      const site: Site = { name, url: url.origin, searchQuery };
+      if (urlSuffix) site.urlSuffix = urlSuffix;
+      if (lastSiteIndex !== -1 && overwriteCheckbox.checked) {
+        currentSites[lastSiteIndex] = site;
       } else {
-        currentSites.push({ name, url: url.origin, searchQuery });
+        currentSites.push(site);
       }
 
       await setStorage({ sites: currentSites });
